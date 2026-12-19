@@ -1,0 +1,48 @@
+name: Release Control
+run-name: ${{ inputs.action }} ${{ inputs.note }}
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [deploy, freeze, unfreeze]
+      override:
+        description: Emergency override
+        type: boolean
+        default: false
+      note:
+        description: Reason or version
+        default: v1
+permissions:
+  issues: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ACTION: ${{ inputs.action }}
+      OVERRIDE: ${{ inputs.override }}
+      NOTE: ${{ inputs.note }}
+    steps:
+      - run: |
+          FROZEN=$(gh issue list --label deploy-freeze --state open --json number --jq '.[0].number // empty')
+          case "$ACTION" in
+            freeze)
+              [ -n "$FROZEN" ] && { echo "Already frozen by #$FROZEN" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+              gh label create deploy-freeze --force
+              gh issue create --title "Deploy freeze" --label deploy-freeze --body "Frozen: $NOTE"
+              echo "Freeze started" >> "$GITHUB_STEP_SUMMARY" ;;
+            unfreeze)
+              [ -n "$FROZEN" ] || { echo "Not frozen" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+              gh issue close "$FROZEN" --comment "Unfrozen: $NOTE"
+              echo "Freeze lifted" >> "$GITHUB_STEP_SUMMARY" ;;
+            deploy)
+              if [ -n "$FROZEN" ] && [ "$OVERRIDE" != "true" ]; then
+                echo "::error::Deploy blocked by freeze #$FROZEN"
+                echo "Blocked by freeze #$FROZEN" >> "$GITHUB_STEP_SUMMARY"
+                exit 1
+              fi
+              [ -n "$FROZEN" ] && gh issue comment "$FROZEN" --body "Override deploy of $NOTE"
+              echo "Deployed $NOTE" >> "$GITHUB_STEP_SUMMARY" ;;
+          esac
